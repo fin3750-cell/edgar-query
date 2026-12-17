@@ -12,7 +12,8 @@ covers roughly one 10-K per filer, whatever month their fiscal year ends.
 
 The point of computing the benchmark here rather than taking a published one is
 that it goes through the SAME code as the company column: tags.MAP for tag
-priority, pull.DERIVE for the derived rows, ratios.SPEC for the formulas. A
+priority, pull.cost_row and pull.cash_row for the two rows priority cannot
+settle, pull.DERIVE for the derived rows, ratios.SPEC for the formulas. A
 published industry average -- Damodaran's, say -- aggregates numerators and
 denominators across the industry, uses average rather than period-end balances,
 and lease-adjusts. Those are defensible choices, but they are not the
@@ -34,8 +35,9 @@ import urllib.request
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
-from edgar.tags import MAP, MEZZANINE                      # noqa: E402
-from edgar.pull import DERIVE, CONTACT, fiscal_year_of     # noqa: E402
+from edgar.tags import MAP, MEZZANINE, SHORT_TERM_INVESTMENTS  # noqa: E402
+from edgar.pull import (DERIVE, CONTACT, OTHER_CURRENT, cash_row,  # noqa: E402
+                        cost_row, fiscal_year_of)
 from edgar import ratios                                   # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -62,7 +64,7 @@ WANTED_TAGS = {}                    # tag -> "inst" | "dur"
 for _label, _kind, _tags in MAP:
     for _t in _tags:
         WANTED_TAGS[_t] = _kind
-for _t in MEZZANINE:
+for _t in MEZZANINE + SHORT_TERM_INVESTMENTS:
     WANTED_TAGS[_t] = "inst"
 
 QTRS_FOR = {"inst": "0", "dur": "4"}
@@ -204,10 +206,19 @@ def company_ratios(vals):
     and DERIVE and ratios.compute both index into -- reusing them is the whole
     point, so the shape is worth humouring.
     """
-    data = {}
+    data, used = {}, {}
     for label, _kind, tags in MAP:
-        v = next((vals[t] for t in tags if t in vals), None)
-        data[label] = [v]
+        used[label] = next((t for t in tags if t in vals), None)
+        data[label] = [vals.get(used[label])]
+
+    cost_tags = next(t for lab, _kind, t in MAP if lab == "Cost of Revenue (COGS)")
+    data["Cost of Revenue (COGS)"] = [cost_row(
+        {t: vals[t] for t in cost_tags if t in vals},
+        data["Revenue (Net Sales)"][0], data["Gross Profit"][0])[0]]
+    cash = "Cash & Short-Term Investments"
+    data[cash] = [cash_row(data[cash][0], used[cash], vals,
+                           [data[k][0] for k in OTHER_CURRENT],
+                           data["Total Current Assets"][0])[0]]
 
     mezz = next((vals[t] for t in MEZZANINE if t in vals), None)
     if mezz is not None and data["Total Shareholders' Equity"][0] is not None:

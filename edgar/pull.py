@@ -11,7 +11,8 @@ import threading
 import requests
 
 from .tags import (MAP, EXTRA, EPS_TAGS, SHARE_TAGS, MEZZANINE,
-                   RATIO_INPUTS, MEMO_ROWS, BLOCKS)
+                   RATIO_INPUTS, MEMO_ROWS, BLOCKS, COMBINED_CASH, PLAIN_CASH,
+                   SHORT_TERM_INVESTMENTS)
 
 # SEC requires a real contact string. Set SEC_CONTACT in the environment --
 # never hardcode a personal address here, this repo is public.
@@ -204,6 +205,131 @@ def _first_available(facts, tag_kinds, fys):
     return values, prov
 
 
+# Two rows need more than tag priority, because filers reuse these tags in
+# footnotes for a piece of the total. One rule settles both: a part cannot be
+# larger than the whole. tools/build_industry.py calls the same two functions,
+# so the industry medians keep the company column's definitions.
+
+def cost_row(found, revenue, gross_profit):
+    """
+    (value, tag) for one year's cost of revenue, from {tag: value} in priority
+    order.
+
+    YETI tagged a $58.6M recall charge CostOfGoodsAndServicesSold in FY2022 and
+    its real $831.8M cost CostOfRevenue. Caterpillar did the same in FY2022-2025.
+    Where the filer tags gross profit, take the cost that fits it. Where it does
+    not, take the largest.
+    """
+    if not found:
+        return None, None
+    if revenue is not None and gross_profit is not None:
+        want = revenue - gross_profit
+        tag = min(found, key=lambda t: abs(found[t] - want))
+    else:
+        tag = max(found, key=found.get)
+    return found[tag], tag
+
+
+def _unexplained(cash, others, total):
+    """Current assets that cash and the other tagged lines do not account for."""
+    return total - cash - sum(v or 0 for v in others)
+
+
+def _negligible(amount, total):
+    return abs(amount) <= abs(total) * 1e-4
+
+
+def cash_row(cash, tag, parts, others, total):
+    """
+    (value, provenance) for one year's cash & short-term investments.
+
+    cash, tag  the row as tag priority resolved it
+    parts      {tag: value} for PLAIN_CASH and SHORT_TERM_INVESTMENTS
+    others     receivables, inventory and other current assets
+    total      total current assets
+
+    Two ways to count investments twice, both avoided. A filer that tags the
+    combined figure has them already -- though Cisco's combined tag leaves some
+    out, so the two parts win when they come to more. And if the other lines
+    already add up to total current assets without them, they are inside one of
+    those lines: Colgate carries its marketable securities in other current
+    assets.
+    """
+    found = {t: parts[t] for t in SHORT_TERM_INVESTMENTS if parts.get(t)}
+    if cash is None or not found:
+        return cash, tag
+    inv_tag = max(found, key=found.get)
+    inv = found[inv_tag]
+
+    if tag == COMBINED_CASH:
+        plain = parts.get(PLAIN_CASH)
+        if plain is None or plain + inv <= cash:
+            return cash, tag
+        return plain + inv, "{} + {}".format(PLAIN_CASH, inv_tag)
+
+    if total is not None:
+        if _negligible(_unexplained(cash, others, total), total):
+            return cash, tag
+        if cash + inv > total:
+            return cash, tag
+    return cash + inv, "{} + {}".format(tag, inv_tag)
+
+
+OTHER_CURRENT = ["Accounts Receivable", "Inventory", "Other Current Assets"]
+
+
+def _cash_rows(gaap, data, prov, fys):
+    """
+    cash_row for every year, then the one gap it cannot see.
+
+    NVIDIA tagged marketable securities through FY2024, then split the line into
+    debt and equity with no tag for the total. Left alone its cash appears to
+    fall by three quarters in a year it grew. In every earlier year the
+    investments equal total current assets less the other tagged lines, to the
+    dollar, so where a filer's own history holds that exactly, the missing year
+    is filled the same way and marked (derived). The industry medians see one year
+    per filer, so they cannot do this.
+    """
+    label = "Cash & Short-Term Investments"
+    cash, tags = data[label], prov[label]
+    series = {t: annual_series(gaap, t, "inst", set(fys))
+              for t in [PLAIN_CASH] + SHORT_TERM_INVESTMENTS}
+    values, sources, left, inv = [], [], [], []
+    for i, y in enumerate(fys):
+        others = [data[k][i] for k in OTHER_CURRENT]
+        total = data["Total Current Assets"][i]
+        parts = {t: s[y] for t, s in series.items() if y in s}
+        v, src = cash_row(cash[i], tags[i], parts, others, total)
+        values.append(v)
+        sources.append(src)
+        left.append(None if cash[i] is None or total is None
+                    else _unexplained(cash[i], others, total))
+        inv.append(max((parts.get(t) or 0 for t in SHORT_TERM_INVESTMENTS), default=0))
+
+    tagged = [i for i in range(len(fys)) if inv[i]]
+    holds = len(tagged) >= 2 and all(
+        left[i] is not None and _negligible(left[i] - inv[i], data["Total Current Assets"][i])
+        for i in tagged)
+    for i in range(len(fys)):
+        if (holds and not inv[i] and tags[i] != COMBINED_CASH and left[i] is not None
+                and left[i] > 0
+                and not _negligible(left[i], data["Total Current Assets"][i])):
+            values[i] = cash[i] + left[i]
+            sources[i] = "{} + (derived)".format(tags[i])
+    data[label], prov[label] = values, sources
+
+
+def _cost_rows(gaap, data, prov, fys):
+    """cost_row for every year. Runs before DERIVE, so gross profit is as tagged."""
+    label = "Cost of Revenue (COGS)"
+    tags = next(t for lab, _kind, t in MAP if lab == label)
+    series = {t: annual_series(gaap, t, "dur", set(fys)) for t in tags}
+    for i, y in enumerate(fys):
+        found = {t: s[y] for t, s in series.items() if y in s}
+        data[label][i], prov[label][i] = cost_row(
+            found, data["Revenue (Net Sales)"][i], data["Gross Profit"][i])
+
+
 def _pick(d, key, i):
     seq = d.get(key)
     if not seq or i >= len(seq):
@@ -273,6 +399,8 @@ def _pull_fresh(ticker, nyears=5):
     data, prov = {}, {}
     for label, kind, tags in MAP:
         data[label], prov[label] = resolve_row(gaap, tags, kind, fys)
+    _cost_rows(gaap, data, prov, fys)
+    _cash_rows(gaap, data, prov, fys)
 
     extras = {}
     for tag, kind in EXTRA:

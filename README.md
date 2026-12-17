@@ -49,6 +49,16 @@ Other things it handles:
   ending in the first half of a calendar year belongs to the prior fiscal year.
 - **Restatements.** Later filings restate earlier figures; the earliest original
   report wins, so the numbers match what was filed at the time.
+- **Cost of revenue.** Some filers reuse a cost tag in a footnote. YETI tagged a
+  $58.6M recall charge `CostOfGoodsAndServicesSold` in FY2022 beside its real
+  $831.8M `CostOfRevenue`. When a year has more than one cost tag, the one that
+  fits reported gross profit wins, or the largest where gross profit is not
+  tagged.
+- **Short-term investments.** Most filers tag them apart from cash, so the cash
+  row adds them in and the Sources tab names both tags. They are left out where
+  the filer already counts them in another current-asset line, as Colgate does.
+  Where a filer stops tagging the total, as NVIDIA did in FY2025, they are worked
+  out from total current assets and marked `(derived)`.
 - **Mezzanine equity.** Temporary equity is folded into Total Equity, as
   commercial data providers do, and the adjustment is reported rather than
   buried.

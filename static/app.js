@@ -262,7 +262,7 @@ function renderStatements(d, years) {
 // of the page.
 function renderSources(d, years) {
   outEl.appendChild(section("Where each number came from",
-    "One XBRL tag per year. A row drawing on more than one tag means the filer changed presentation mid-window — expected, not an error.",
+    "One XBRL tag per year. A row drawing on more than one tag means the filer changed presentation mid-window — expected, not an error. Two tags joined by + were added together.",
     provenanceTable(years, d.provenance)));
 }
 

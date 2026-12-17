@@ -336,7 +336,8 @@ def _write_provenance(wb, result, bench=None):
 
     ws["A1"] = "Where every number came from"
     ws["A2"] = ("One XBRL tag per year per row. A row can draw on more than one tag when "
-                "the company changed presentation mid-window -- that is expected, not an error.")
+                "the company changed presentation mid-window -- that is expected, not an error. "
+                "Two tags joined by + were added together.")
     ws["A4"] = "Company"
     ws["B4"] = "{} ({})".format(result["name"], result["ticker"])
     ws["A5"] = "CIK"

@@ -121,6 +121,18 @@ MAP = [
     ]),
 ]
 
+# Most filers show short-term investments on a line of their own, so the cash row
+# needs both. pull.cash_row adds them when the filer has not already.
+COMBINED_CASH = "CashCashEquivalentsAndShortTermInvestments"
+PLAIN_CASH = "CashAndCashEquivalentsAtCarryingValue"
+SHORT_TERM_INVESTMENTS = [
+    "MarketableSecuritiesCurrent",
+    "ShortTermInvestments",
+    "OtherShortTermInvestments",
+    "DebtSecuritiesAvailableForSaleExcludingAccruedInterestCurrent",
+    "AvailableForSaleSecuritiesDebtSecuritiesCurrent",
+]
+
 # Pulled for derivations and market ratios, not written as template rows.
 EXTRA = [
     ("Goodwill", "inst"),
